@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#06122b">
+<title>XMB</title>
+<style>
+:root{
+  --bg1:#0a2a6b; --bg2:#06122b; --glow:#7fb4ff; --text:#f2f7ff; --dim:rgba(242,247,255,.55);
+  --catW:96px; --itemH:64px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0}
+html,body{height:100%;overflow:hidden;background:#06122b;color:var(--text);
+  font-family:"Segoe UI","Roboto","Helvetica Neue",Arial,sans-serif;touch-action:none;user-select:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+.top{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;justify-content:flex-end;gap:14px;
+  padding:calc(env(safe-area-inset-top) + 14px) 20px 0;font-size:15px;font-weight:300;letter-spacing:.5px}
+.top b{font-weight:500}
+.stage{position:fixed;inset:0;z-index:2}
+/* The horizontal bar sits at ~34% of the screen height, as on the PS3 */
+.bar{position:absolute;left:0;top:34%;height:0;width:100%}
+.cat{position:absolute;top:0;width:var(--catW);transform:translate(-50%,-50%);
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  transition:left .35s cubic-bezier(.2,.8,.2,1),opacity .3s,transform .3s}
+.cat svg{width:46px;height:46px;stroke:#fff;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;
+  filter:drop-shadow(0 0 6px rgba(127,180,255,.6));transition:transform .3s,opacity .3s;opacity:.55}
+.cat span{font-size:13px;font-weight:300;opacity:0;transition:opacity .3s;white-space:nowrap}
+.cat.on svg{opacity:1;transform:scale(1.35);filter:drop-shadow(0 0 12px rgba(160,205,255,.95))}
+.cat.on span{opacity:1}
+.items{position:absolute;inset:0}
+.item{position:absolute;display:flex;align-items:center;gap:16px;height:var(--itemH);
+  transition:top .3s cubic-bezier(.2,.8,.2,1),opacity .3s,transform .3s;will-change:top}
+.item .ic{width:48px;height:48px;border-radius:10px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(145deg,rgba(255,255,255,.28),rgba(255,255,255,.06));
+  border:1px solid rgba(255,255,255,.35);box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.item .ic svg{width:26px;height:26px;stroke:#fff;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.item .t{font-size:18px;font-weight:300}
+.item .s{font-size:12px;color:var(--dim);margin-top:2px;opacity:0;transition:opacity .3s}
+.item.on .ic{transform:scale(1.28);box-shadow:0 0 22px rgba(150,200,255,.75)}
+.item.on .t{font-weight:400;text-shadow:0 0 10px rgba(160,205,255,.8)}
+.item.on .s{opacity:1}
+.item.on{transform:translateX(8px)}
+.hint{position:fixed;bottom:calc(env(safe-area-inset-bottom) + 14px);left:0;right:0;z-index:5;text-align:center;
+  font-size:12px;color:var(--dim);letter-spacing:.3px;transition:opacity .6s}
+.toast{position:fixed;left:50%;bottom:18%;transform:translate(-50%,10px);z-index:6;padding:10px 20px;border-radius:999px;
+  background:rgba(10,30,70,.85);border:1px solid rgba(160,205,255,.5);font-size:14px;opacity:0;pointer-events:none;
+  transition:opacity .25s,transform .25s}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important}}
+@media (orientation:landscape) and (max-height:480px){:root{--itemH:52px}.bar{top:30%}}
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<div class="top"><span id="date"></span><b id="clock"></b></div>
+<div class="stage" id="stage">
+  <div class="bar" id="bar"></div>
+  <div class="items" id="items"></div>
+</div>
+<div class="hint" id="hint">Swipe left or right for PSP, PS1 and Settings. Tap a game twice to play</div>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ---------- Icons (inline SVG paths) ---------- */
+const I = {
+  settings:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>',
+  photo:'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="M3 17l5-4.5 4 3.5 3-2.5 6 4.5"/>',
+  music:'<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  video:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4.5-2.5z"/>',
+  tv:'<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M12 18v3"/>',
+  game:'<path d="M7 8h10a4 4 0 014 4l-1 5a2.5 2.5 0 01-4.3 1.3L14 16h-4l-1.7 2.3A2.5 2.5 0 014 17l-1-5a4 4 0 014-4z"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".7"/><circle cx="17.5" cy="13" r=".7"/>',
+  net:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+  friends:'<circle cx="9" cy="9" r="3"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><circle cx="17" cy="9.5" r="2.3"/><path d="M16.5 14c2.5 0 4 1.7 4 4"/>',
+  folder:'<path d="M3 7a2 2 0 012-2h4l2 2.5h8a2 2 0 012 2V17a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>',
+  disc:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+  bulb:'<path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0012 3z"/>',
+  power:'<path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1011 0"/>',
+  sound:'<path d="M4 10v4h3.5L12 18V6L7.5 10z"/><path d="M15.5 9a4 4 0 010 6M18 7a7 7 0 010 10"/>',
+  display:'<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  bt:'<path d="M7 8l10 8-5 4V4l5 4-10 8"/>',
+  wifi:'<path d="M3 9a14 14 0 0118 0M6 12.5a9.5 9.5 0 0112 0M9 16a5 5 0 016 0"/><circle cx="12" cy="19" r=".8"/>',
+  theme:'<circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 010 18z" fill="currentColor"/>',
+  info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  store:'<path d="M4 8h16l-1.5-4h-13zM5 8v11h14V8M9 19v-6h6v6"/>',
+  cart:'<path d="M3 4h3l2.2 11h9.6L20 8H7"/><circle cx="9.5" cy="19" r="1.3"/><circle cx="17" cy="19" r="1.3"/>',
+  chat:'<path d="M4 5h16v11H9l-5 4z"/>',
+  mail:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  star:'<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/>',
+  gallery:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-4 4 3 3-2 6 4"/>',
+  slideshow:'<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M8 20h8"/>',
+  cloud:'<path d="M7 18a4 4 0 01-.5-8 5.5 5.5 0 0110.7 1.5A3.3 3.3 0 0117 18z"/>',
+  radio:'<circle cx="12" cy="13" r="2"/><path d="M8.5 9.5a5 5 0 000 7M15.5 9.5a5 5 0 010 7M5.5 6.5a9 9 0 000 13M18.5 6.5a9 9 0 010 13"/>',
+  list:'<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4.5" cy="6" r=".8"/><circle cx="4.5" cy="12" r=".8"/><circle cx="4.5" cy="18" r=".8"/>'
+};
+const svg = k => `<svg viewBox="0 0 24 24">${I[k]}</svg>`;
+
+/* ---------- Menu data ---------- */
+const MENU = [
+  {name:'Users', icon:'friends', items:[
+    ['New User','friends','Create a profile'],['Player 1','star','Signed in']]},
+  {name:'Settings', icon:'settings', items:[
+    ['Display Settings','display','Resolution and brightness'],['Sound Settings','sound','Volume and output'],
+    ['Network Settings','wifi','Wi-Fi and connections'],['Bluetooth','bt','Pair controllers'],
+    ['Theme Settings','theme','Change the wave color'],['System Information','info','Device and version']]},
+  {name:'Photo', icon:'photo', items:[
+    ['Camera Roll','gallery','All photos'],['Slideshow','slideshow','Play your photos'],['Albums','folder','Browse by album']]},
+  {name:'Music', icon:'music', items:[
+    ['All Songs','music','Local library'],['Playlists','list','Your lists'],['Radio','radio','Stream stations'],['Artists','friends','Browse by artist']]},
+  {name:'Video', icon:'video', items:[
+    ['My Videos','video','Local videos'],['Recent','clock','Continue watching'],['Downloads','folder','Saved clips']]},
+  {name:'TV', icon:'tv', items:[
+    ['Live TV','tv','Channels'],['Recordings','disc','Saved shows']]},
+  {name:'Game', icon:'game', items:[
+    ['Game Library','game','Installed games'],['Memory Card','folder','Saved data'],['Trophies','star','Your progress'],['Game Data','disc','Install and manage']]},
+  {name:'Network', icon:'net', items:[
+    ['Browser','net','Open the web'],['Cloud Storage','cloud','Sync files'],['Online Manual','info','Help']]},
+  {name:'PlayStation Store', icon:'store', items:[
+    ['Store','cart','Browse items'],['What\'s New','bulb','Latest additions'],['Downloads','folder','Download list']]},
+  {name:'Friends', icon:'friends', items:[
+    ['Friend List','friends','Who is online'],['Messages','mail','Inbox'],['Chat','chat','Start a conversation']]}
+];
+
+
+/* ---------- Android launcher: PSP and PS1 only ---------- */
+const HAS_ANDROID = typeof Android !== 'undefined';
+if (HAS_ANDROID) {
+  MENU.length = 0;
+  MENU.push(
+    { name:'PSP', icon:'game', items:[] },
+    { name:'PS1', icon:'disc', items:[] },
+    { name:'Settings', icon:'settings', items:[
+      ['Display Settings','display','Brightness and screen','__s:display'],
+      ['Sound Settings','sound','Volume and output','__s:sound'],
+      ['Network Settings','wifi','Wi-Fi and connections','__s:wifi'],
+      ['Bluetooth','bt','Pair controllers','__s:bluetooth'],
+      ['System Information','info','Device and version','__s:info'],
+      ['All Settings','settings','Open Android settings','__s:all']
+    ]}
+  );
+  window.refreshGames = function () {
+    const folder = { psp:'Games/PSP', ps1:'Games/PS1' };
+    ['psp','ps1'].forEach((sys, idx) => {
+      let items;
+      if (!Android.hasAccess()) {
+        items = [['Allow file access','folder','Needed to find your games','__access']];
+      } else {
+        let games = [];
+        try { games = JSON.parse(Android.getGames(sys)); } catch(e) {}
+        items = games.map(g => [g.name, 'disc', 'Tap again to play', 'g:' + sys + ':' + g.path]);
+        if (!items.length) items = [['No games found','info','Copy games to ' + folder[sys], null]];
+        items.push(['Rescan','folder','Look for new games','__rescan']);
+      }
+      MENU[idx].items = items;
+      if (sel[idx] >= items.length) sel[idx] = 0;
+    });
+    render();
+  };
+}
+
+/* ---------- State ---------- */
+let cat = HAS_ANDROID ? 0 : 2;                 // start on Photo, like the classic layout
+const sel = MENU.map(()=>0); // remembered item per category
+const bar = document.getElementById('bar');
+const itemsEl = document.getElementById('items');
+const toast = document.getElementById('toast');
+
+/* Build category bar */
+MENU.forEach((c,i)=>{
+  const d = document.createElement('div');
+  d.className='cat';
+  d.innerHTML = svg(c.icon)+`<span>${c.name}</span>`;
+  d.addEventListener('click',()=>{ if(i!==cat){cat=i;render();} });
+  bar.appendChild(d);
+});
+const catEls = [...bar.children];
+
+/* ---------- Render ---------- */
+function render(){
+  const W = innerWidth;
+  const catW = Math.min(110, Math.max(84, W/4.2));
+  document.documentElement.style.setProperty('--catW', catW+'px');
+  const anchor = Math.min(W*0.28, 150);   // x position of the active category
+
+  catEls.forEach((el,i)=>{
+    const off = i - cat;
+    el.style.left = (anchor + off*catW) + 'px';
+    el.classList.toggle('on', off===0);
+    el.style.opacity = Math.abs(off)>4 ? 0 : (off===0 ? 1 : .85);
+  });
+
+  // Vertical list of the active category
+  const list = MENU[cat].items;
+  const barY = innerHeight*0.34;
+  const itemH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--itemH'))||64;
+  const s = sel[cat];
+  itemsEl.innerHTML = '';
+  list.forEach((it,i)=>{
+    const off = i - s;
+    const d = document.createElement('div');
+    d.className = 'item'+(off===0?' on':'');
+    // Active item sits just below the bar; those above slide up and fade
+    const top = barY + 70 + off*itemH + (off<0 ? -18 : 0) + (off>0 ? 10 : 0);
+    d.style.left = (anchor - 24) + 'px';
+    d.style.top = top + 'px';
+    d.style.opacity = off<0 ? Math.max(0, 1+off*0.45) : Math.max(.25, 1-off*0.12);
+    d.innerHTML = `<div class="ic">${svg(it[1])}</div><div><div class="t">${it[0]}</div><div class="s">${it[2]}</div></div>`;
+    d.addEventListener('click',()=>{ if(i===sel[cat]) openItem(); else {sel[cat]=i;render();} });
+    itemsEl.appendChild(d);
+  });
+}
+
+function moveCat(d){
+  const n = Math.max(0, Math.min(MENU.length-1, cat+d));
+  if(n!==cat){cat=n;render();buzz(8);}
+}
+function moveItem(d){
+  const n = Math.max(0, Math.min(MENU[cat].items.length-1, sel[cat]+d));
+  if(n!==sel[cat]){sel[cat]=n;render();buzz(8);}
+}
+function openItem(){
+  const it = MENU[cat].items[sel[cat]];
+  buzz(20);
+  const target = it[3];
+  if (HAS_ANDROID) {
+    if (!target) return;
+    if (target === '__access') Android.requestAccess();
+    else if (target === '__rescan') { window.refreshGames(); showToast('Scanning'); }
+    else if (target.startsWith('__s:')) Android.openSettings(target.slice(4));
+    else if (target.startsWith('g:')) {
+      const rest = target.slice(2), i = rest.indexOf(':');
+      Android.launchGame(rest.slice(0, i), rest.slice(i + 1));
+    }
+    return;
+  }
+  showToast('Opening ' + it[0]);
+}
+function buzz(ms){ if(navigator.vibrate) navigator.vibrate(ms); }
+let tt;
+function showToast(msg){
+  toast.textContent = msg; toast.classList.add('show');
+  clearTimeout(tt); tt=setTimeout(()=>toast.classList.remove('show'),1400);
+}
+
+/* ---------- Input: swipe + keyboard ---------- */
+let sx=0, sy=0, moved=false, locked=null;
+const stage = document.getElementById('stage');
+stage.addEventListener('touchstart',e=>{
+  sx=e.touches[0].clientX; sy=e.touches[0].clientY; moved=false; locked=null;
+},{passive:true});
+stage.addEventListener('touchmove',e=>{
+  const dx=e.touches[0].clientX-sx, dy=e.touches[0].clientY-sy;
+  if(!locked && (Math.abs(dx)>14 || Math.abs(dy)>14)) locked = Math.abs(dx)>Math.abs(dy)?'x':'y';
+  if(locked==='x' && Math.abs(dx)>50){ moveCat(dx<0?1:-1); sx=e.touches[0].clientX; moved=true; }
+  if(locked==='y' && Math.abs(dy)>44){ moveItem(dy<0?1:-1); sy=e.touches[0].clientY; moved=true; }
+},{passive:true});
+addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight') moveCat(1);
+  else if(e.key==='ArrowLeft') moveCat(-1);
+  else if(e.key==='ArrowDown') moveItem(1);
+  else if(e.key==='ArrowUp') moveItem(-1);
+  else if(e.key==='Enter') openItem();
+});
+addEventListener('resize',render);
+setTimeout(()=>document.getElementById('hint').style.opacity=0, 6000);
+
+/* ---------- Clock ---------- */
+function tick(){
+  const d=new Date();
+  document.getElementById('date').textContent =
+    d.toLocaleDateString('en-US',{month:'numeric',day:'numeric'});
+  document.getElementById('clock').textContent =
+    d.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+}
+tick(); setInterval(tick,15000);
+
+/* ---------- Wave background ---------- */
+const cv=document.getElementById('bg'), cx=cv.getContext('2d');
+let w,h,dpr;
+function size(){
+  dpr=Math.min(devicePixelRatio||1,2);
+  w=cv.width=innerWidth*dpr; h=cv.height=innerHeight*dpr;
+}
+size(); addEventListener('resize',size);
+const reduce = matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+function frame(t){
+  t*=0.0004;
+  // Deep blue gradient base
+  const g=cx.createLinearGradient(0,0,0,h);
+  g.addColorStop(0,'#0f3a8c'); g.addColorStop(.55,'#082253'); g.addColorStop(1,'#040d22');
+  cx.fillStyle=g; cx.fillRect(0,0,w,h);
+
+  // Layered translucent ribbons
+  for(let k=0;k<5;k++){
+    const base = h*(.42 + k*.075);
+    const amp  = h*(.05 + k*.012);
+    cx.beginPath();
+    cx.moveTo(0,h);
+    for(let x=0;x<=w;x+=8*dpr){
+      const nx=x/w;
+      const y = base
+        + Math.sin(nx*3.2 + t*(1+k*.15) + k)*amp
+        + Math.sin(nx*6.1 - t*1.4 + k*2)*amp*.35;
+      cx.lineTo(x,y);
+    }
+    cx.lineTo(w,h); cx.closePath();
+    const a=cx.createLinearGradient(0,base-amp,0,h);
+    a.addColorStop(0,`rgba(140,190,255,${.16-k*.02})`);
+    a.addColorStop(1,'rgba(20,60,140,0)');
+    cx.fillStyle=a; cx.fill();
+    // Bright crest line
+    cx.beginPath();
+    for(let x=0;x<=w;x+=8*dpr){
+      const nx=x/w;
+      const y = base + Math.sin(nx*3.2 + t*(1+k*.15) + k)*amp + Math.sin(nx*6.1 - t*1.4 + k*2)*amp*.35;
+      x===0?cx.moveTo(x,y):cx.lineTo(x,y);
+    }
+    cx.strokeStyle=`rgba(190,220,255,${.22-k*.03})`; cx.lineWidth=1.2*dpr; cx.stroke();
+  }
+  // Soft vignette
+  const v=cx.createRadialGradient(w/2,h*.4,h*.2,w/2,h*.5,h*.9);
+  v.addColorStop(0,'rgba(0,0,0,0)'); v.addColorStop(1,'rgba(0,5,20,.55)');
+  cx.fillStyle=v; cx.fillRect(0,0,w,h);
+  if(!reduce) requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+window.goHome = () => { sel[cat] = 0; render(); };
+if (HAS_ANDROID) window.refreshGames(); else render();
+</script>
+</body>
+</html>
